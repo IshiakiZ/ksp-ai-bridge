@@ -32,6 +32,7 @@ Then start KSP, open a new Claude session in this folder, approve the `ksp` serv
 ## You stay in charge
 
 * **Talk to it in the game:** the AI Bridge panel has a box to **Ask** a question or **Tell** it to do something else.
+  **Enter** sends; **Shift+Enter** starts a new line. **A-** and **A+** size the panel, for a large screen.
 * **Never silent:** it answers at once and says a line about every 20 seconds while it works. A switch turns that off.
 * **Pause AI** refuses every further command until you press Resume. **Take controls** hands the ship back.
 * The server listens only on `127.0.0.1`, with a token that changes at every game start.

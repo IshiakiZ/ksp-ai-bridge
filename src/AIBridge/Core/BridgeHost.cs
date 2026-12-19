@@ -14,7 +14,7 @@ namespace AIBridge
     /// </summary>
     public sealed class BridgeHost : MonoBehaviour
     {
-        public const string Version = "0.11.0";
+        public const string Version = "0.12.0";
         public const int DefaultPort = 5770;
 
         public static BridgeHost Instance { get; private set; }
@@ -627,24 +627,33 @@ namespace AIBridge
         void DrawSayBox(bool mine)
         {
             if (sayStyle == null) sayStyle = new GUIStyle(GUI.skin.textArea) { wordWrap = true, richText = false };
-            const float BoxWide = PanelWide - 28f, BarWide = 18f;
+            const float BoxWide = PanelWide - 28f;
+            // (the scroll bar's room, and the box's own margins, kept out of the width the words wrap in: else the words
+            // overran the view, and a bar to scroll sideways came up under the box)
+            GUIStyle bar = GUI.skin.verticalScrollbar, frame = GUI.skin.scrollView;
+            float barWide = Mathf.Max(12f, bar.fixedWidth + bar.margin.horizontal);
+            // (around the box in the view: the larger of the view's padding and the box's margin, each side, as the layout takes it)
+            float edges = Mathf.Max(frame.padding.left, sayStyle.margin.left) + Mathf.Max(frame.padding.right, sayStyle.margin.right);
+            float ends = Mathf.Max(frame.padding.top, sayStyle.margin.top) + Mathf.Max(frame.padding.bottom, sayStyle.margin.bottom);
             string text = draft ?? "";
-            float most = sayStyle.CalcHeight(new GUIContent("1\n2\n3\n4"), BoxWide - BarWide);
-            float needs = sayStyle.CalcHeight(new GUIContent(text.Length == 0 ? " " : text), BoxWide);
-            if (needs <= most)
+            float most = sayStyle.CalcHeight(new GUIContent("1\n2\n3\n4"), BoxWide - barWide - edges);
+            float needs = sayStyle.CalcHeight(new GUIContent(text.Length == 0 ? " " : text), BoxWide - edges);
+            bool scrolls = needs > most;
+            if (scrolls)
             {
-                GUI.SetNextControlName(SayBox);
-                draft = GUILayout.TextArea(text, 400, sayStyle, GUILayout.Width(BoxWide), GUILayout.Height(needs));
-            }
-            else
-            {
-                needs = sayStyle.CalcHeight(new GUIContent(text), BoxWide - BarWide);
+                needs = sayStyle.CalcHeight(new GUIContent(text), BoxWide - barWide - edges);
                 if (text.Length > draftWas) draftScroll.y = needs;  // (typing at the end: keep the end in sight)
-                draftScroll = GUILayout.BeginScrollView(draftScroll, false, true, GUILayout.Width(BoxWide), GUILayout.Height(most));
-                GUI.SetNextControlName(SayBox);
-                draft = GUILayout.TextArea(text, 400, sayStyle, GUILayout.Width(BoxWide - BarWide), GUILayout.Height(needs));
-                GUILayout.EndScrollView();
             }
+            else draftScroll = Vector2.zero;
+            // The box is in a scroll view whether it scrolls or not. Put into one only once it had filled, it was another
+            // control to the game from then on: the keys typed after went past it, to the game (a flight's staging, say),
+            // and Enter no longer sent. (A scroll view takes as many control ids with its bar as without; with no bar's style
+            // it draws none, which keeps a bar from coming up on a box that fits by a fraction of a pixel too little.)
+            draftScroll = GUILayout.BeginScrollView(draftScroll, false, false, GUIStyle.none, scrolls ? bar : GUIStyle.none, frame,
+                GUILayout.Width(BoxWide), GUILayout.Height((scrolls ? most : needs) + ends));
+            GUI.SetNextControlName(SayBox);
+            draft = GUILayout.TextArea(text, 400, sayStyle, GUILayout.Width(BoxWide - (scrolls ? barWide : 0f) - edges), GUILayout.Height(needs));
+            GUILayout.EndScrollView();
             if (Event.current.type == EventType.Repaint) draftWas = (draft ?? "").Length;
             if (string.IsNullOrEmpty(draft) && !mine && Event.current.type == EventType.Repaint)
             {
