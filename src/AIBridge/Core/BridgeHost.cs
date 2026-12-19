@@ -38,6 +38,8 @@ namespace AIBridge
         float panelHigh;                                          // how tall the panel was when it was last drawn
         bool carried; Vector2 carriedBy;                          // the panel is held by the pointer, and where on it the pointer has hold
         string draft = "";                                        // what the player is typing to the AI
+        Vector2 draftScroll; int draftWas;                        // where the box is scrolled to, once it holds more than four lines
+        float textSize = 1f;                                      // the player's own size for the panel (A- / A+), on top of the game's UI scale
         bool typingLocked;
         const string SayBox = "aibridge:say", TypingLock = "AIBridgeTyping", PanelLock = "AIBridgePanel";
         static readonly int GripHint = "AIBridge grip".GetHashCode();
@@ -91,6 +93,8 @@ namespace AIBridge
             GameEvents.onShowUI.Add(InterfaceShown);
             GameEvents.onGameSceneLoadRequested.Add(SceneLeft);
             try { hudVisible = !File.Exists(DataDir + "panel.txt") || File.ReadAllText(DataDir + "panel.txt").Trim() != "hidden"; }
+            catch (Exception) { }
+            try { if (File.Exists(DataDir + "panel-size.txt")) textSize = Mathf.Clamp(float.Parse(File.ReadAllText(DataDir + "panel-size.txt").Trim(), System.Globalization.CultureInfo.InvariantCulture), 0.6f, 3f); }
             catch (Exception) { }
             try
             {
@@ -252,6 +256,31 @@ namespace AIBridge
                 else launcher.SetFalse(false);
             }
             try { File.WriteAllText(DataDir + "panel.txt", shown ? "shown" : "hidden"); }
+            catch (Exception) { }
+        }
+
+        /// <summary>
+        /// How much bigger than its own size the panel is drawn: the game's UI scale (Settings, Graphics) times the player's
+        /// own A- / A+, so that it can be read on a large screen. The whole panel is drawn through GUI.matrix at this scale,
+        /// and its window and the pointer are reckoned in the panel's own units (the screen's pixels over this).
+        /// </summary>
+        float PanelScale
+        {
+            get
+            {
+                float game = 1f;
+                try { game = GameSettings.UI_SCALE; } catch (Exception) { }
+                if (game <= 0f || float.IsNaN(game)) game = 1f;
+                return Mathf.Clamp(game * textSize, 0.5f, 4f);
+            }
+        }
+
+        void ResizeText(float by)
+        {
+            float was = textSize;
+            textSize = Mathf.Clamp(Mathf.Round((textSize + by) * 10f) / 10f, 0.6f, 3f);
+            if (textSize == was) return;
+            try { File.WriteAllText(DataDir + "panel-size.txt", textSize.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)); }
             catch (Exception) { }
         }
 
@@ -420,9 +449,12 @@ namespace AIBridge
             if (HighLogic.LoadedScene == GameScenes.LOADING || HighLogic.LoadedScene == GameScenes.LOADINGBUFFER) return;
             GUISkin skin = HighLogic.Skin;
             if (skin != null) GUI.skin = skin;
-            if (window.x < 0) window.x = Screen.width - PanelWide - 56;
-            window.x = Mathf.Clamp(window.x, 0, Mathf.Max(0, Screen.width - PanelWide));
-            window.y = Mathf.Clamp(window.y, 0, Mathf.Max(0, Screen.height - 40));
+            float scale = PanelScale, wide = Screen.width / scale, high = Screen.height / scale;
+            Matrix4x4 matrixWas = GUI.matrix;
+            GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
+            if (window.x < 0) window.x = wide - PanelWide - 56;
+            window.x = Mathf.Clamp(window.x, 0, Mathf.Max(0, wide - PanelWide));
+            window.y = Mathf.Clamp(window.y, 0, Mathf.Max(0, high - 40));
             // How tall the panel is to be is found afresh in every laying out (a height of nought asks for that), and
             // there only. Asked in every event, as it first was, the nought came back as the panel's height in every
             // frame in which the game had itself moved it (GUI.DragWindow), and it was drawn with no height: it blinked
@@ -438,7 +470,8 @@ namespace AIBridge
             // While the player is typing to the AI the keys are for the panel: an M must not open the map. A click
             // anywhere else gives them back.
             bool typing = GUI.GetNameOfFocusedControl() == SayBox;
-            if (typing && Event.current.type == EventType.MouseDown && !new Rect(window.x, window.y, PanelWide, panelHigh).Contains(Event.current.mousePosition)) { GUIUtility.keyboardControl = 0; typing = false; }
+            if (typing && Event.current.type == EventType.MouseDown && !new Rect(window.x, window.y, PanelWide, panelHigh).Contains(PointerAt(scale))) { GUIUtility.keyboardControl = 0; typing = false; }
+            GUI.matrix = matrixWas;
             TypingLocked(typing);
         }
 
@@ -453,12 +486,13 @@ namespace AIBridge
 #if DEV
             if (DevHidePanel) shows = false;
 #endif
-            var pointer = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
+            float scale = PanelScale;
+            Vector2 pointer = PointerAt(scale);
             if (carried && (!shows || !Input.GetMouseButton(0))) carried = false;
             if (carried)
             {
-                window.x = Mathf.Clamp(pointer.x - carriedBy.x, 0, Mathf.Max(0, Screen.width - PanelWide));
-                window.y = Mathf.Clamp(pointer.y - carriedBy.y, 0, Mathf.Max(0, Screen.height - 40));
+                window.x = Mathf.Clamp(pointer.x - carriedBy.x, 0, Mathf.Max(0, Screen.width / scale - PanelWide));
+                window.y = Mathf.Clamp(pointer.y - carriedBy.y, 0, Mathf.Max(0, Screen.height / scale - 40));
             }
             bool over = shows && (carried || new Rect(window.x, window.y, PanelWide, panelHigh).Contains(pointer));
             // (asked of the game itself, not remembered: the game lets every hold go at times, from its pause menu for one)
@@ -466,6 +500,9 @@ namespace AIBridge
             if (over && !held) InputLockManager.SetControlLock(ControlTypes.CAMERACONTROLS | ControlTypes.KSC_ALL | ControlTypes.EDITOR_SOFT_LOCK, PanelLock);
             else if (!over && held) InputLockManager.RemoveControlLock(PanelLock);
         }
+
+        /// <summary>The pointer, from the top left of the screen, in the panel's own units (see PanelScale).</summary>
+        static Vector2 PointerAt(float scale) => new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y) / scale;
 
         void TypingLocked(bool on)
         {
@@ -494,6 +531,8 @@ namespace AIBridge
             GUILayout.BeginHorizontal();
             GUILayout.Label(state + (server != null ? "  <size=10>port " + server.Port + "</size>" : ""), RichLabel);
             GUILayout.FlexibleSpace();
+            if (GUILayout.Button(new GUIContent("A-", "Smaller text in this panel."), GUILayout.Width(26))) ResizeText(-0.1f);
+            if (GUILayout.Button(new GUIContent("A+", "Bigger text in this panel (on top of the game's UI scale)."), GUILayout.Width(26))) ResizeText(0.1f);
             if (GUILayout.Button(collapsed ? "+" : "–", GUILayout.Width(24))) collapsed = !collapsed;
             if (GUILayout.Button(new GUIContent("×", "Put this panel away. The AI button on the toolbar brings it back."), GUILayout.Width(24))) ShowPanel(false);
             GUILayout.EndHorizontal();
@@ -526,16 +565,12 @@ namespace AIBridge
                     GUILayout.Label("<size=10><color=#ffb040>" + (recent ? "the AI will see this in a moment" : "the AI is not connected just now: it will see this when it next does something") + "</color></size>", RichLabel);
                 Event key = Event.current;
                 bool mine = GUI.GetNameOfFocusedControl() == SayBox;
-                if (mine && key.type == EventType.KeyDown && (key.keyCode == KeyCode.Return || key.keyCode == KeyCode.KeypadEnter || key.character == '\n')) { key.Use(); SayToAi("say"); }
+                // (Enter sends; Shift+Enter is let through to the box, which takes it as a new line)
+                if (mine && key.type == EventType.KeyDown && !key.shift && (key.keyCode == KeyCode.Return || key.keyCode == KeyCode.KeypadEnter || key.character == '\n')) { key.Use(); SayToAi("say"); }
                 else if (mine && key.type == EventType.KeyDown && key.keyCode == KeyCode.Escape) { key.Use(); GUIUtility.keyboardControl = 0; }
+                DrawSayBox(mine);
                 GUILayout.BeginHorizontal();
-                GUI.SetNextControlName(SayBox);
-                draft = GUILayout.TextField(draft ?? "", 400, GUILayout.Width(170));
-                if (string.IsNullOrEmpty(draft) && !mine && Event.current.type == EventType.Repaint)
-                {
-                    Rect box = GUILayoutUtility.GetLastRect();
-                    GUI.Label(new Rect(box.x + 5, box.y + 2, box.width, box.height), "<size=11><color=#808080>say something to the AI</color></size>", RichLabel);
-                }
+                GUILayout.FlexibleSpace();
                 if (GUILayout.Button(new GUIContent("Ask", "A question: the AI answers and goes on with what it is doing."))) SayToAi("ask");
                 if (GUILayout.Button(new GUIContent("Tell", "An instruction: the AI does it, changing what it is doing if need be."))) SayToAi("tell");
                 GUILayout.EndHorizontal();
@@ -571,7 +606,7 @@ namespace AIBridge
                     {
                         GUIUtility.hotControl = grip;
                         GUIUtility.keyboardControl = 0;
-                        carriedBy = new Vector2(Input.mousePosition.x - window.x, Screen.height - Input.mousePosition.y - window.y);
+                        carriedBy = PointerAt(PanelScale) - new Vector2(window.x, window.y);
                         carried = true;
                         e.Use();
                     }
@@ -585,6 +620,40 @@ namespace AIBridge
             }
         }
 
+        /// <summary>
+        /// The box the player types into: the panel's whole width, wrapping, and growing to four lines as it fills;
+        /// past that it scrolls, kept at its end while the player types there.
+        /// </summary>
+        void DrawSayBox(bool mine)
+        {
+            if (sayStyle == null) sayStyle = new GUIStyle(GUI.skin.textArea) { wordWrap = true, richText = false };
+            const float BoxWide = PanelWide - 28f, BarWide = 18f;
+            string text = draft ?? "";
+            float most = sayStyle.CalcHeight(new GUIContent("1\n2\n3\n4"), BoxWide - BarWide);
+            float needs = sayStyle.CalcHeight(new GUIContent(text.Length == 0 ? " " : text), BoxWide);
+            if (needs <= most)
+            {
+                GUI.SetNextControlName(SayBox);
+                draft = GUILayout.TextArea(text, 400, sayStyle, GUILayout.Width(BoxWide), GUILayout.Height(needs));
+            }
+            else
+            {
+                needs = sayStyle.CalcHeight(new GUIContent(text), BoxWide - BarWide);
+                if (text.Length > draftWas) draftScroll.y = needs;  // (typing at the end: keep the end in sight)
+                draftScroll = GUILayout.BeginScrollView(draftScroll, false, true, GUILayout.Width(BoxWide), GUILayout.Height(most));
+                GUI.SetNextControlName(SayBox);
+                draft = GUILayout.TextArea(text, 400, sayStyle, GUILayout.Width(BoxWide - BarWide), GUILayout.Height(needs));
+                GUILayout.EndScrollView();
+            }
+            if (Event.current.type == EventType.Repaint) draftWas = (draft ?? "").Length;
+            if (string.IsNullOrEmpty(draft) && !mine && Event.current.type == EventType.Repaint)
+            {
+                Rect box = GUILayoutUtility.GetLastRect();
+                GUI.Label(new Rect(box.x + 5, box.y + 2, box.width, box.height), "<size=11><color=#808080>say something to the AI</color></size>", RichLabel);
+            }
+        }
+
+        static GUIStyle sayStyle;
         static GUIStyle richLabel;
         static GUIStyle RichLabel
         {
