@@ -49,8 +49,7 @@ Then start KSP, open a new Claude session in this folder, approve the `ksp` serv
 
 Mac: made and flown here. Windows 11: the plugin, the server, flights to orbit and back, and the voice edition's
 models were tried; what 0.7.0 to 0.9.0 added (never silent; the clock set without a warp; docking from a rendezvous it
-plans, a spaceplane brought down from high up, landings planned on the site's own air) on the Mac only so far.
-Linux: never run.
+plans, a spaceplane brought down from high up, landings planned on the site's own air) on the Mac only so far, and it was never run on Linux.
 
 **More:** [the long description](https://github.com/IshiakiZ/ksp-ai-bridge/wiki/The-long-description) (everything in full) and the rest of the
 [wiki](https://github.com/IshiakiZ/ksp-ai-bridge/wiki): the tools and autopilots, the voice edition, a model on your own computer.
